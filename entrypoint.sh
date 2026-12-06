@@ -360,7 +360,9 @@ LOG_TO_STDOUT=${LOG_TO_STDOUT:-false}
 
 report_bepinex_plugins() {
   local bepinex_log="$DATA_DIR/BepInEx/LogOutput.log"
+  local start_line="${1:-1}"
   local plugin_names
+  local current_lines
   local wait_seconds=0
 
   while [ "$wait_seconds" -lt 30 ] && [ ! -f "$bepinex_log" ]; do
@@ -368,17 +370,35 @@ report_bepinex_plugins() {
     wait_seconds=$((wait_seconds + 1))
   done
 
-  while [ "$wait_seconds" -lt 30 ] && [ -f "$bepinex_log" ] && \
-        ! grep -q "Chainloader startup complete" "$bepinex_log"; do
+  while [ "$wait_seconds" -lt 30 ] && [ -f "$bepinex_log" ]; do
+    current_lines=$(wc -l < "$bepinex_log" 2>/dev/null || echo 0)
+    if [ "$current_lines" -lt "$start_line" ]; then
+      start_line=1
+    fi
+
+    if tail -n +"$start_line" "$bepinex_log" | grep -q "Chainloader startup complete"; then
+      break
+    fi
+
     sleep 1
     wait_seconds=$((wait_seconds + 1))
   done
 
-  if [ ! -f "$bepinex_log" ] || ! grep -q "Chainloader startup complete" "$bepinex_log"; then
+  if [ ! -f "$bepinex_log" ]; then
     return
   fi
 
-  plugin_names=$(sed -n 's/.*Loading \[\(.*\)\].*/\1/p' "$bepinex_log" | sort -u)
+  current_lines=$(wc -l < "$bepinex_log" 2>/dev/null || echo 0)
+  if [ "$current_lines" -lt "$start_line" ]; then
+    start_line=1
+  fi
+
+  if ! tail -n +"$start_line" "$bepinex_log" | grep -q "Chainloader startup complete"; then
+    return
+  fi
+
+  plugin_names=$(tail -n +"$start_line" "$bepinex_log" |
+    sed -n 's/.*Loading \[\(.*\)\].*/\1/p' | sort -u)
   if [ -z "$plugin_names" ]; then
     return
   fi
@@ -417,6 +437,11 @@ while true; do
   BIN_NAME=$(basename "$POLYFIELD_BIN")
   log_info "Launching $BIN_NAME from volume"
   echo "$(date "+$DATE_FORMAT %H:%M:%S") | INFO: Launching $BIN_NAME from volume" >> "$RAW_LOG"
+
+  BEPINEX_LOG_START_LINE=1
+  if [ -f "$DATA_DIR/BepInEx/LogOutput.log" ]; then
+    BEPINEX_LOG_START_LINE=$(( $(wc -l < "$DATA_DIR/BepInEx/LogOutput.log") + 1 ))
+  fi
   
   cd "$DATA_DIR"
   chmod +x "$DATA_DIR/run_bepinex.sh" "$DATA_DIR/$BIN_NAME" 2>/dev/null || true
@@ -433,7 +458,7 @@ while true; do
   fi
   CHILD_PID=$!
   if [ "$BEPINEX_ENABLED" = "true" ] && [ "$LOG_TO_STDOUT" = "true" ]; then
-    report_bepinex_plugins &
+    report_bepinex_plugins "$BEPINEX_LOG_START_LINE" &
   fi
 
   while kill -0 "$CHILD_PID" >/dev/null 2>&1; do
