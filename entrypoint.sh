@@ -78,14 +78,7 @@ declare -A defaults=(
 
 PRESERVE_DATA_ON_UPDATE=${PRESERVE_DATA_ON_UPDATE:-true}
 USE_EXISTING_GAME_FILES=${USE_EXISTING_GAME_FILES:-false}
-SERVER_ROOT="${POLYFIELD_SERVER_ROOT:-/server}"
-
-DISCOVERED_BIN=$(find "$SERVER_ROOT" -type f -name 'Polyfield_v*_Linux*.x86_64' -print -quit 2>/dev/null || true)
-if [ -n "$DISCOVERED_BIN" ]; then
-  export DATA_DIR=$(dirname "$DISCOVERED_BIN")
-else
-  export DATA_DIR="${POLYFIELD_DATA_DIR:-$SERVER_ROOT/data}"
-fi
+export DATA_DIR="/root"
 
 mkdir -p "$DATA_DIR/editor" "$DATA_DIR/logs"
 
@@ -309,8 +302,6 @@ RAW_LOG="$RAW_LOG_DIR/server_raw.log"
 LEGACY_RAW_LOG="$DATA_DIR/server_raw.log"
 mkdir -p "$LOGS_DIR" "$RAW_LOG_DIR"
 
-# Keep the existing raw log when upgrading from versions that stored it at
-# /root/server_raw.log. Do not overwrite a log already present at the new path.
 if [ -f "$LEGACY_RAW_LOG" ] && [ ! -f "$RAW_LOG" ]; then
   mv "$LEGACY_RAW_LOG" "$RAW_LOG"
   log_info "Migrated raw log to $RAW_LOG"
@@ -364,6 +355,7 @@ rotate_raw_log() {
 
 touch "$RAW_LOG"
 
+BEPINEX_ENABLED=${BEPINEX_ENABLED:-false}
 LOG_MONITOR_ENABLED=${LOG_MONITOR_ENABLED:-false}
 if [ "$LOG_MONITOR_ENABLED" = "true" ] && [ -x /usr/local/bin/polyfield-log-filter.py ]; then
   log_info "Starting log monitor..."
@@ -394,11 +386,15 @@ while true; do
   
   cd "$DATA_DIR"
   chmod +x "$DATA_DIR/run_bepinex.sh" "$DATA_DIR/$BIN_NAME" 2>/dev/null || true
-  if [ -x "$DATA_DIR/run_bepinex.sh" ] && [ -f "$DATA_DIR/libdoorstop.so" ] && [ -d "$DATA_DIR/BepInEx" ]; then
+  if [ "$BEPINEX_ENABLED" = "true" ]; then
+    if [ ! -x "$DATA_DIR/run_bepinex.sh" ] || [ ! -f "$DATA_DIR/libdoorstop.so" ] || [ ! -d "$DATA_DIR/BepInEx" ]; then
+      log_err "BEPINEX_ENABLED=true, but the BepInEx installation was not found in $DATA_DIR."
+      exit 1
+    fi
     log_info "Launching $BIN_NAME through BepInEx."
     ./run_bepinex.sh "./$BIN_NAME" >> "$RAW_LOG" 2>&1 &
   else
-    log_info "BepInEx files not found; launching $BIN_NAME directly."
+    log_info "BepInEx disabled; launching $BIN_NAME directly."
     ./"$BIN_NAME" >> "$RAW_LOG" 2>&1 &
   fi
   CHILD_PID=$!
