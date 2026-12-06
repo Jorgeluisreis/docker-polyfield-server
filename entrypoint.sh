@@ -356,6 +356,40 @@ rotate_raw_log() {
 touch "$RAW_LOG"
 
 BEPINEX_ENABLED=${BEPINEX_ENABLED:-false}
+LOG_TO_STDOUT=${LOG_TO_STDOUT:-false}
+
+report_bepinex_plugins() {
+  local bepinex_log="$DATA_DIR/BepInEx/LogOutput.log"
+  local plugin_names
+  local wait_seconds=0
+
+  while [ "$wait_seconds" -lt 30 ] && [ ! -f "$bepinex_log" ]; do
+    sleep 1
+    wait_seconds=$((wait_seconds + 1))
+  done
+
+  while [ "$wait_seconds" -lt 30 ] && [ -f "$bepinex_log" ] && \
+        ! grep -q "Chainloader startup complete" "$bepinex_log"; do
+    sleep 1
+    wait_seconds=$((wait_seconds + 1))
+  done
+
+  if [ ! -f "$bepinex_log" ] || ! grep -q "Chainloader startup complete" "$bepinex_log"; then
+    return
+  fi
+
+  plugin_names=$(sed -n 's/.*Loading \[\(.*\)\].*/\1/p' "$bepinex_log" | sort -u)
+  if [ -z "$plugin_names" ]; then
+    return
+  fi
+
+  while IFS= read -r plugin_name; do
+    [ -n "$plugin_name" ] && log_info "BepInEx plugin loaded: $plugin_name"
+  done <<PLUGIN_NAMES
+$plugin_names
+PLUGIN_NAMES
+}
+
 LOG_MONITOR_ENABLED=${LOG_MONITOR_ENABLED:-false}
 if [ "$LOG_MONITOR_ENABLED" = "true" ] && [ -x /usr/local/bin/polyfield-log-filter.py ]; then
   log_info "Starting log monitor..."
@@ -398,6 +432,9 @@ while true; do
     ./"$BIN_NAME" >> "$RAW_LOG" 2>&1 &
   fi
   CHILD_PID=$!
+  if [ "$BEPINEX_ENABLED" = "true" ] && [ "$LOG_TO_STDOUT" = "true" ]; then
+    report_bepinex_plugins &
+  fi
 
   while kill -0 "$CHILD_PID" >/dev/null 2>&1; do
     if [ -f /tmp/polyfield_restart ]; then
