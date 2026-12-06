@@ -77,26 +77,39 @@ declare -A defaults=(
 )
 
 PRESERVE_DATA_ON_UPDATE=${PRESERVE_DATA_ON_UPDATE:-true}
+USE_EXISTING_GAME_FILES=${USE_EXISTING_GAME_FILES:-false}
+SERVER_ROOT="${POLYFIELD_SERVER_ROOT:-/server}"
 
-export DATA_DIR="/root"
+DISCOVERED_BIN=$(find "$SERVER_ROOT" -type f -name 'Polyfield_v*_Linux*.x86_64' -print -quit 2>/dev/null || true)
+if [ -n "$DISCOVERED_BIN" ]; then
+  export DATA_DIR=$(dirname "$DISCOVERED_BIN")
+else
+  export DATA_DIR="${POLYFIELD_DATA_DIR:-$SERVER_ROOT/data}"
+fi
+
 mkdir -p "$DATA_DIR/editor" "$DATA_DIR/logs"
 
 cd "$DATA_DIR"
-
-LATEST_URL=$(wget -qO- https://polyfield.net/builds/ | grep -oP 'Polyfield_v[0-9.]+_Linux.*?\.zip' | sort -V | tail -n1) || { log_err "Could not fetch builds list"; exit 1; }
-FULL_URL="https://polyfield.net/builds/$LATEST_URL"
-
-if [ -z "$LATEST_URL" ]; then
-  log_err "Could not find the latest Polyfield Linux version."
-  exit 1
-fi
 
 VERSION_FILE="$DATA_DIR/.server_version"
 INSTALLED_VERSION=$(cat "$VERSION_FILE" 2>/dev/null || echo "")
 MANIFEST_FILE="$DATA_DIR/.server_manifest"
 CURRENT_BIN=$(ls "$DATA_DIR"/Polyfield_v*_Linux*.x86_64 2>/dev/null | head -n1)
 
-if [ -n "$CURRENT_BIN" ] && [ "$INSTALLED_VERSION" == "$LATEST_URL" ] && [ -f "$MANIFEST_FILE" ]; then
+LATEST_URL=""
+FULL_URL=""
+if ! { [ "$USE_EXISTING_GAME_FILES" = "true" ] && [ -n "$CURRENT_BIN" ]; }; then
+  LATEST_URL=$(wget -qO- https://polyfield.net/builds/ | grep -oP 'Polyfield_v[0-9.]+_Linux.*?\.zip' | sort -V | tail -n1) || { log_err "Could not fetch builds list"; exit 1; }
+  FULL_URL="https://polyfield.net/builds/$LATEST_URL"
+  if [ -z "$LATEST_URL" ]; then
+    log_err "Could not find the latest Polyfield Linux version."
+    exit 1
+  fi
+fi
+
+if [ "$USE_EXISTING_GAME_FILES" = "true" ] && [ -n "$CURRENT_BIN" ]; then
+  log_info "Using existing Polyfield files in $DATA_DIR. Skipping download."
+elif [ -n "$CURRENT_BIN" ] && [ "$INSTALLED_VERSION" == "$LATEST_URL" ] && [ -f "$MANIFEST_FILE" ]; then
   log_info "Latest version ($(basename "$CURRENT_BIN")) is already installed in volume. Skipping download."
 else
   log_info "New version detected or binary missing. Downloading from $FULL_URL..."
@@ -380,7 +393,14 @@ while true; do
   echo "$(date "+$DATE_FORMAT %H:%M:%S") | INFO: Launching $BIN_NAME from volume" >> "$RAW_LOG"
   
   cd "$DATA_DIR"
-  ./"$BIN_NAME" >> "$RAW_LOG" 2>&1 &
+  chmod +x "$DATA_DIR/run_bepinex.sh" "$DATA_DIR/$BIN_NAME" 2>/dev/null || true
+  if [ -x "$DATA_DIR/run_bepinex.sh" ] && [ -f "$DATA_DIR/libdoorstop.so" ] && [ -d "$DATA_DIR/BepInEx" ]; then
+    log_info "Launching $BIN_NAME through BepInEx."
+    ./run_bepinex.sh "./$BIN_NAME" >> "$RAW_LOG" 2>&1 &
+  else
+    log_info "BepInEx files not found; launching $BIN_NAME directly."
+    ./"$BIN_NAME" >> "$RAW_LOG" 2>&1 &
+  fi
   CHILD_PID=$!
 
   while kill -0 "$CHILD_PID" >/dev/null 2>&1; do
